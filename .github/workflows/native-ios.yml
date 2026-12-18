@@ -1,0 +1,47 @@
+name: Native iOS validation
+
+on:
+  push:
+    branches: [rewrite/native-swiftui]
+    paths: [native-ios/**, .github/workflows/native-ios.yml]
+  pull_request:
+    paths: [native-ios/**, .github/workflows/native-ios.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Financial core tests
+        run: swift test --package-path native-ios
+      - name: Build native iOS simulator application
+        run: |
+          xcodebuild -project native-ios/CoachLedger.xcodeproj -scheme CoachLedger -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Native user-flow tests
+        run: |
+          set -euo pipefail
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; phones=[x for v in d.values() for x in v if x.get("isAvailable") and x["name"].startswith("iPhone")]; assert phones, "No iPhone simulator available"; phones.sort(key=lambda x: x["state"] != "Booted"); print(phones[0]["udid"])')
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          ARCH=$(uname -m)
+          xcodebuild -project native-ios/CoachLedger.xcodeproj -scheme CoachLedger -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID,arch=$ARCH" -derivedDataPath "$RUNNER_TEMP/CoachLedgerUIBuild" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/CoachLedgerUITests.xcresult" ARCHS="$ARCH" ONLY_ACTIVE_ARCH=YES test
+      - name: Preserve UI test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoachLedgerUITests
+          path: ${{ runner.temp }}/CoachLedgerUITests.xcresult
+          if-no-files-found: ignore
