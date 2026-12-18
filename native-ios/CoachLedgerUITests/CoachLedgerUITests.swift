@@ -5,6 +5,7 @@ final class CoachLedgerUITests: XCTestCase {
     func testFirstRunPackageLessonPaymentRefundAndPersistence() throws {
         continueAfterFailure = false
         let app = launch(id: UUID().uuidString)
+        XCTAssertTrue(element("onboarding.start", in: app).waitForExistence(timeout: 10))
         capture("Welcome", app: app)
         tap("onboarding.start", in: app)
         tap("onboarding.addStudent", in: app)
@@ -92,6 +93,53 @@ final class CoachLedgerUITests: XCTestCase {
         app.navigationBars.buttons["Cancel"].tap()
         app.tabBars.buttons["Students"].tap()
         XCTAssertTrue(app.staticTexts["No students"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testSettingsAndPreviousBackupRecovery() throws {
+        continueAfterFailure = false
+        let app = launch(id: UUID().uuidString)
+        tap("onboarding.start", in: app)
+        tap("onboarding.explore", in: app)
+
+        tap("today.settings", in: app)
+        fill("settings.name", with: "Coach Test", in: app)
+        tap("settings.done", in: app)
+        tap("today.settings", in: app)
+        assertField("settings.name", equals: "Coach Test", in: app)
+        fill("settings.name", with: "Discard this", in: app)
+        app.navigationBars.buttons["Cancel"].tap()
+        tap("today.settings", in: app)
+        assertField("settings.name", equals: "Coach Test", in: app)
+        app.navigationBars.buttons["Cancel"].tap()
+
+        app.tabBars.buttons["Students"].tap()
+        tap("students.add", in: app)
+        fill("student.name", with: "First Student", in: app)
+        tap("editor.save", in: app)
+        let first = prefix("student.row.", containing: "First Student", in: app)
+        reveal(first, in: app)
+        tap("students.add", in: app)
+        fill("student.name", with: "Second Student", in: app)
+        tap("editor.save", in: app)
+        let second = prefix("student.row.", containing: "Second Student", in: app)
+        reveal(second, in: app)
+
+        app.tabBars.buttons["Today"].tap()
+        tap("today.settings", in: app)
+        tap("recovery.previous", in: app)
+        let confirm = app.buttons["Recover previous backup"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        // Done stays disabled during restore, then becomes available after the committed recovery.
+        let done = element("settings.done", in: app)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: done)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        tap("settings.done", in: app)
+        app.tabBars.buttons["Students"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertFalse(second.exists, "Previous backup must not include the second student")
+        capture("Previous backup restored", app: app)
     }
 
     @MainActor

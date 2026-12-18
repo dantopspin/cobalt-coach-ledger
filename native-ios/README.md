@@ -31,6 +31,6 @@ Use the Expo app's full JSON backup export. The native app's Settings → Restor
 
 ## Remaining before release
 
-Real-device checks, manual accessibility and larger text/appearance audits, backup import/recovery UI QA, device-level storage and failure testing; CSV and student share output QA; reminders if useful; subscriptions/paywall, App Store assets/privacy declarations, performance profiling. Do not ship this branch as a production build.
+Real-device checks, manual accessibility and larger text/appearance audits, external file-import UI QA, device-level storage and failure testing; CSV and student share output QA; reminders if useful; subscriptions/paywall, App Store assets/privacy declarations, performance profiling. Do not ship this branch as a production build.
 
 The development host for this migration has no Swift/Xcode, so compilation and tests require the macOS validation workflow or local Xcode. The new tests have not been executed locally.

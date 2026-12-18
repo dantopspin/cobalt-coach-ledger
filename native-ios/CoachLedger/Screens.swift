@@ -320,7 +320,7 @@ struct StudentDetail: View {
                 Section("Payments") {
                     let payments = store.ledger.payments.filter { $0.studentId == student.id }
                     if payments.isEmpty { Text("No payments").foregroundStyle(.secondary) }
-                    ForEach(payments.sorted { $0.paidAt > $1.paidAt }) { PaymentRow(payment: $0) }
+                    ForEach(payments.sorted { (LedgerDate.parse($0.paidAt) ?? .distantPast) > (LedgerDate.parse($1.paidAt) ?? .distantPast) }) { PaymentRow(payment: $0) }
                 }
                 if !student.notes.isEmpty {
                     Section("Private notes") { Text(student.notes) }

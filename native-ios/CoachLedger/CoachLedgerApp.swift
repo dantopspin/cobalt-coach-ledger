@@ -89,19 +89,25 @@ final class AppStore {
 
     func backupData() throws -> Data { try LedgerValidator.encode(ledger) }
 
+    private func applyRecovery(_ data: Data) async throws {
+        ledger = try await disk.restore(data)
+        ready = true; startupError = nil; successTick += 1
+    }
+
     func recover(_ data: Data) async {
         guard !busy else { return }
         busy = true; defer { busy = false }
-        do {
-            ledger = try await disk.restore(data)
-            ready = true; startupError = nil; successTick += 1
-        } catch { self.error = error.localizedDescription; errorTick += 1 }
+        do { try await applyRecovery(data) }
+        catch { self.error = error.localizedDescription; errorTick += 1 }
     }
 
     func recoverPrevious() async {
         guard !busy else { return }
-        do { await recover(try await disk.previousBackup()) }
-        catch { self.error = error.localizedDescription; errorTick += 1 }
+        busy = true; defer { busy = false }
+        do {
+            let previous = try await disk.previousBackup()
+            try await applyRecovery(previous)
+        } catch { self.error = error.localizedDescription; errorTick += 1 }
     }
 }
 
@@ -338,13 +344,15 @@ struct RecoveryControls: View {
     @Environment(AppStore.self) private var store
     @State private var selecting = false
     @State private var pending: Data?
-    @State private var confirmImport = false
-    @State private var confirmPrevious = false
+    @State private var confirming = false
 
     var body: some View {
         Section("Recovery") {
             Button("Restore from backup file") { selecting = true }.disabled(store.busy)
-            Button("Recover previous local backup") { confirmPrevious = true }.disabled(store.busy)
+            Button("Recover previous local backup") {
+                pending = nil
+                confirming = true
+            }.disabled(store.busy).accessibilityIdentifier("recovery.previous")
         }
         .fileImporter(isPresented: $selecting, allowedContentTypes: [.json]) { result in
             do {
@@ -353,19 +361,25 @@ struct RecoveryControls: View {
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let data = try Data(contentsOf: url)
                 _ = try LedgerValidator.decode(data)
-                pending = data; confirmImport = true
-            } catch { store.error = error.localizedDescription }
+                pending = data; confirming = true
+            } catch {
+                let failure = error as NSError
+                if failure.domain != NSCocoaErrorDomain || failure.code != NSUserCancelledError {
+                    store.error = error.localizedDescription
+                }
+            }
         }
-        .confirmationDialog("Replace your current ledger?", isPresented: $confirmImport, titleVisibility: .visible) {
-            Button("Restore backup", role: .destructive) {
-                if let data = pending { Task { await store.recover(data) } }
+        .confirmationDialog(pending == nil ? "Recover the previous backup?" : "Replace your current ledger?",
+                            isPresented: $confirming, titleVisibility: .visible) {
+            Button(pending == nil ? "Recover previous backup" : "Restore backup", role: .destructive) {
+                let data = pending
                 pending = nil
+                Task {
+                    if let data { await store.recover(data) }
+                    else { await store.recoverPrevious() }
+                }
             }
             Button("Cancel", role: .cancel) { pending = nil }
-        } message: { Text("The current file is preserved on this device before replacement.") }
-        .confirmationDialog("Recover the previous backup?", isPresented: $confirmPrevious, titleVisibility: .visible) {
-            Button("Recover previous backup", role: .destructive) { Task { await store.recoverPrevious() } }
-            Button("Cancel", role: .cancel) {}
         } message: { Text("Recent changes may be lost. The current file is preserved before replacement.") }
     }
 }
@@ -384,7 +398,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Business") {
-                TextField("Coach or business name", text: $name)
+                TextField("Coach or business name", text: $name).accessibilityIdentifier("settings.name")
                 if store.ledger.payments.isEmpty && store.ledger.packages.isEmpty && store.ledger.lessons.isEmpty &&
                     !store.ledger.students.contains(where: { $0.defaultRateMinor > 0 }) {
                     Picker("Currency", selection: $currency) {
@@ -432,7 +446,7 @@ struct SettingsView: View {
                             $0.settings.appearance = appearance
                         }) { dismiss() }
                     }
-                }.disabled(store.busy)
+                }.disabled(store.busy).accessibilityIdentifier("settings.done")
             }
         }
         .interactiveDismissDisabled(store.busy || name != store.ledger.settings.businessName ||
