@@ -8,6 +8,7 @@ This is a separate implementation of the Lovable prototype. The original Expo fi
 - Core tests: from repository root, `swift test --package-path native-ios`.
 - Unsigned simulator build: `xcodebuild -project native-ios/CoachLedger.xcodeproj -scheme CoachLedger -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`.
 - Debug uses the separate bundle ID `app.cobaltcoachledger.dqqtnc.native` so it does not replace an installed Expo app. Release retains the original app ID; do not ship or install Release over an existing Expo app until exporting a backup and reviewing migration results.
+- UI journeys: open the shared CoachLedger scheme, select an iPhone simulator, and choose Product → Test. The XCTest target exercises the real app and isolated on-device JSON persistence with a unique debug-only directory/defaults suite per test run. The test hook is excluded from Release. The GitHub Actions workflow runs core tests, the simulator build and UI tests, preserving the xcresult (including screen attachments).
 - Device signing requires the user's Apple development team. App icon, signing, full device QA and StoreKit setup are deferred.
 
 ## Migration
@@ -19,7 +20,8 @@ Use the Expo app's full JSON backup export. The native app's Settings → Restor
 - Pure Swift 6 `CoachLedgerCore` local package: Codable snapshots, integer minor units, one currency locked once money records exist, strict locale-aware ungrouped parsing, explicit refund events and deterministic package allocations.
 - `LedgerDisk` actor serializes atomic file writes, blocks writes after read failure, validates the entire document and retains the previous valid disk snapshot. No background or cloud service. The app only publishes state after a successful commit.
 - Native first-run welcome/setup and optional add-first-student flow; existing populated ledgers skip onboarding. Native SwiftUI 4-tab shell, navigation, native list/form actions, system menus, DatePicker, Picker, Stepper, searchable, ContentUnavailableView, ShareLink, and Swift Charts. System-native appearance on OS versions supported; no imitation Liquid Glass.
-- SwiftUI toolbar create actions instead of an artificial fifth tab; global bottom accessory decision deferred. Cobalt theme applied; custom branded visual polish is not finished.
+- SwiftUI toolbar create actions instead of an artificial fifth tab. Today prioritizes the daily schedule; empty-state actions help create the first student. Native progress bars, accessible layouts, form validation and SF system fonts retain the white/cobalt direction. No new custom navigation or dependencies.
+- Payment entry from a lesson explicitly retains the lesson target; this prevents payments being accidentally applied to another open record. Settings drafts save together on Done; currency is visibly locked once the engine locks it. Student lesson history includes dates and separates scheduled from completed/cancelled lessons.
 - Package price/count locked after payment or completion. Completed lesson terms are locked; explicit undo restores a scheduled lesson before correction. Cash payment and refund records retain their dates. Refunded money affects the refund period, not original receipt month.
 - Weekly recurrences follow the selected local calendar (preserving the wall-clock hour across ordinary daylight-saving changes). Exact series retries are no-ops; a different occurrence count or partially edited series is rejected. Intentional schedule overlaps remain allowed with warnings.
 - Aggregate balances reuse a flat payment/refund map; date ordering parses each lesson once. No persistent indexes or extra dependencies.
@@ -29,6 +31,6 @@ Use the Expo app's full JSON backup export. The native app's Settings → Restor
 
 ## Remaining before release
 
-UI tests and real-device check; additional device-level storage and failure testing; onboarding UI and restored-ledger flow QA; polish, accessibility and larger text audits; stable Swift Charts currency display; CSV and student share output QA; reminders if useful; subscriptions/paywall, App Store assets/privacy declarations, performance profiling. Do not ship this branch as a production build.
+Real-device checks, manual accessibility and larger text/appearance audits, backup import/recovery UI QA, device-level storage and failure testing; CSV and student share output QA; reminders if useful; subscriptions/paywall, App Store assets/privacy declarations, performance profiling. Do not ship this branch as a production build.
 
 The development host for this migration has no Swift/Xcode, so compilation and tests require the macOS validation workflow or local Xcode. The new tests have not been executed locally.

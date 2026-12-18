@@ -7,7 +7,7 @@ enum AppRoute: Identifiable {
     case student(Student?)
     case lesson(student: String?, date: Date, existing: Lesson?)
     case package(student: String, existing: LessonPackage?)
-    case payment(student: String?)
+    case payment(student: String?, target: PaymentTarget? = nil)
     case refund(Payment)
     case settings
 
@@ -16,7 +16,7 @@ enum AppRoute: Identifiable {
         case .student(let student): "student-\(student?.id ?? "new")"
         case .lesson(_, _, let lesson): "lesson-\(lesson?.id ?? "new")"
         case .package(let student, let package): "package-\(package?.id ?? student)"
-        case .payment(let student): "payment-\(student ?? "new")"
+        case .payment(let student, let target): "payment-\(student ?? "new")-\(target?.id ?? "any")"
         case .refund(let payment): "refund-\(payment.id)"
         case .settings: "settings"
         }
@@ -33,7 +33,18 @@ final class AppStore {
     var successTick = 0
     var errorTick = 0
     var sheet: AppRoute?
-    private let disk = LedgerDisk(directory: URL.applicationSupportDirectory.appendingPathComponent("CoachLedger", isDirectory: true))
+    private let disk: LedgerDisk
+
+    init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("CoachLedger", isDirectory: true)) {
+        disk = LedgerDisk(directory: directory)
+    }
+
+    var hasActiveStudents: Bool { ledger.students.contains { $0.archivedAt == nil } }
+
+    func startBooking(student: String? = nil, date: Date = Date()) {
+        guard !busy else { return }
+        sheet = hasActiveStudents ? .lesson(student: student, date: date, existing: nil) : .student(nil)
+    }
 
     func load() async {
         guard !ready && !busy else { return }
@@ -88,6 +99,7 @@ final class AppStore {
     }
 
     func recoverPrevious() async {
+        guard !busy else { return }
         do { await recover(try await disk.previousBackup()) }
         catch { self.error = error.localizedDescription; errorTick += 1 }
     }
@@ -97,8 +109,8 @@ enum Brand {
     static let cobalt = Color(red: 40/255.0, green: 85/255.0, blue: 232/255.0)
     static let cobaltDark = Color(red: 124/255.0, green: 151/255.0, blue: 1)
     static let spacing: CGFloat = 8
-    static let margin: CGFloat = 20
-    static let corner: CGFloat = 16
+    static let rowSpacing: CGFloat = 12
+    static let sectionSpacing: CGFloat = 24
 }
 
 struct LedgerBackup: FileDocument {
@@ -114,11 +126,32 @@ struct LedgerBackup: FileDocument {
 
 @main
 struct CoachLedgerApp: App {
-    @State private var store = AppStore()
+    @State private var store: AppStore
+    private let defaults: UserDefaults
+
+    init() {
+        // UI tests exercise real disk persistence in a unique debug-only directory.
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["COACH_LEDGER_UI_TEST_ID"],
+           let id = UUID(uuidString: raw),
+           let isolated = UserDefaults(suiteName: "CoachLedgerUITests.\(id.uuidString)") {
+            let directory = URL.applicationSupportDirectory
+                .appendingPathComponent("CoachLedgerUITests", isDirectory: true)
+                .appendingPathComponent(id.uuidString, isDirectory: true)
+            _store = State(initialValue: AppStore(directory: directory))
+            defaults = isolated
+            return
+        }
+        #endif
+        _store = State(initialValue: AppStore())
+        defaults = .standard
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
+                .defaultAppStorage(defaults)
                 .preferredColorScheme(store.ledger.settings.appearance == .light ? .light : store.ledger.settings.appearance == .dark ? .dark : nil)
         }
     }
@@ -131,7 +164,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var store = store
         Group {
-            if store.ready && !onboardingCompleted && store.ledger == Ledger() {
+            if store.ready && !onboardingCompleted && store.ledger.students.isEmpty {
                 OnboardingView { addStudent in
                     onboardingCompleted = true
                     if addStudent { store.sheet = .student(nil) }
@@ -163,7 +196,7 @@ struct RootView: View {
                 case .student(let student): StudentEditor(existing: student, currency: store.ledger.settings.currency)
                 case .lesson(let student, let date, let existing): LessonEditor(ledger: store.ledger, studentId: student, date: date, existing: existing)
                 case .package(let student, let existing): PackageEditor(studentId: student, existing: existing, currency: store.ledger.settings.currency)
-                case .payment(let student): PaymentEditor(studentId: student)
+                case .payment(let student, let target): PaymentEditor(studentId: student, preferredTarget: target)
                 case .refund(let payment): RefundEditor(payment: payment, currency: store.ledger.settings.currency, balance: LedgerEngine.netPayment(payment, in: store.ledger))
                 case .settings: SettingsView()
                 }
@@ -186,7 +219,7 @@ struct OnboardingView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: Brand.sectionSpacing) {
                     VStack(alignment: .leading, spacing: 12) {
                         Image(systemName: "calendar.badge.checkmark")
                             .font(.system(size: 52, weight: .medium))
@@ -220,6 +253,7 @@ struct OnboardingView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .accessibilityIdentifier("onboarding.start")
                     NavigationLink("I have a backup") {
                         Form { RecoveryControls() }
                             .navigationTitle("Restore ledger")
@@ -227,6 +261,7 @@ struct OnboardingView: View {
                     }
                     .font(.subheadline)
                     .controlSize(.large)
+                    .accessibilityIdentifier("onboarding.restore")
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
@@ -261,6 +296,7 @@ struct OnboardingSetup: View {
         Form {
             Section {
                 TextField("Name (optional)", text: $name)
+                    .accessibilityIdentifier("onboarding.name")
                     .textContentType(.organizationName)
                     .submitLabel(.done)
                 Picker("Currency", selection: $currency) {
@@ -275,9 +311,11 @@ struct OnboardingSetup: View {
                 Button("Add first student", systemImage: "person.badge.plus") {
                     save(addStudent: true)
                 }.disabled(store.busy)
+                    .accessibilityIdentifier("onboarding.addStudent")
                 Button("Explore the app first") {
                     save(addStudent: false)
                 }.disabled(store.busy)
+                    .accessibilityIdentifier("onboarding.explore")
             }
         }
         .navigationTitle("Make it yours")
@@ -336,6 +374,8 @@ struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var currency = "USD"
+    @State private var appearance = Appearance.system
     @State private var document: LedgerBackup?
     @State private var exporting = false
     @State private var exportType: UTType = .json
@@ -345,17 +385,16 @@ struct SettingsView: View {
         Form {
             Section("Business") {
                 TextField("Coach or business name", text: $name)
-                Button("Save name") {
-                    Task { await store.mutate { $0.settings.businessName = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)) } }
-                }.disabled(store.busy)
-                Picker("Currency", selection: Binding(get: { store.ledger.settings.currency }, set: { value in
-                    Task { await store.mutate { try LedgerEngine.changeCurrency(value, in: &$0) } }
-                })) {
-                    ForEach(Money.currencies, id: \.self) { Text($0).tag($0) }
-                }.disabled(store.busy)
-                Picker("Appearance", selection: Binding(get: { store.ledger.settings.appearance }, set: { value in
-                    Task { await store.mutate { $0.settings.appearance = value } }
-                })) {
+                if store.ledger.payments.isEmpty && store.ledger.packages.isEmpty && store.ledger.lessons.isEmpty &&
+                    !store.ledger.students.contains(where: { $0.defaultRateMinor > 0 }) {
+                    Picker("Currency", selection: $currency) {
+                        ForEach(Money.currencies, id: \.self) { Text($0).tag($0) }
+                    }.disabled(store.busy)
+                } else {
+                    LabeledContent("Currency", value: store.ledger.settings.currency)
+                    Text("Currency is locked once money records exist.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Picker("Appearance", selection: $appearance) {
                     Text("System").tag(Appearance.system)
                     Text("Light").tag(Appearance.light)
                     Text("Dark").tag(Appearance.dark)
@@ -382,11 +421,33 @@ struct SettingsView: View {
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-        .onAppear { name = store.ledger.settings.businessName }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(store.busy) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") {
+                    Task {
+                        if await store.mutate({
+                            try LedgerEngine.changeCurrency(currency, in: &$0)
+                            $0.settings.businessName = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                            $0.settings.appearance = appearance
+                        }) { dismiss() }
+                    }
+                }.disabled(store.busy)
+            }
+        }
+        .interactiveDismissDisabled(store.busy || name != store.ledger.settings.businessName ||
+                                    currency != store.ledger.settings.currency || appearance != store.ledger.settings.appearance)
+        .onAppear { loadSettings() }
+        .onChange(of: store.ledger.settings) { _, _ in loadSettings() }
         .fileExporter(isPresented: $exporting, document: document, contentType: exportType, defaultFilename: exportName) { result in
             if case .failure(let error) = result { store.error = error.localizedDescription }
         }
+    }
+
+    private func loadSettings() {
+        name = store.ledger.settings.businessName
+        currency = store.ledger.settings.currency
+        appearance = store.ledger.settings.appearance
     }
 
     private func exportCSV(_ value: String, name: String) {
@@ -402,18 +463,21 @@ struct EditorFrame<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
     let save: String
+    let canSave: Bool
     let action: () async -> Bool
     let content: Content
 
-    init(title: String, save: String, action: @escaping () async -> Bool, @ViewBuilder content: () -> Content) {
+    init(title: String, save: String, canSave: Bool = true, action: @escaping () async -> Bool, @ViewBuilder content: () -> Content) {
         self.title = title
         self.save = save
+        self.canSave = canSave
         self.action = action
         self.content = content()
     }
 
     var body: some View {
         Form { content }
+            .disabled(store.busy)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
@@ -421,7 +485,12 @@ struct EditorFrame<Content: View>: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(store.busy) }
                 ToolbarItem(placement: .confirmationAction) {
                     if store.busy { ProgressView() }
-                    else { Button(save) { Task { if await action() { dismiss() } } }.fontWeight(.semibold) }
+                    else {
+                        Button(save) { Task { if await action() { dismiss() } } }
+                            .fontWeight(.semibold)
+                            .disabled(!canSave)
+                            .accessibilityIdentifier("editor.save")
+                    }
                 }
             }
     }
