@@ -98,20 +98,29 @@ public enum LedgerEngine {
 
     public static func orderedLessons(_ lessons: [Lesson]) -> [Lesson] {
         // Parse each date once; sorting must not allocate a formatter on each comparison.
-        lessons.map { (lesson: $0, date: LedgerDate.parse($0.startAt) ?? .distantPast) }
-            .sorted { $0.date == $1.date ? $0.lesson.id < $1.lesson.id : $0.date < $1.date }
-            .map { $0.lesson }
+        var dated: [(lesson: Lesson, date: Date)] = []
+        dated.reserveCapacity(lessons.count)
+        for lesson in lessons {
+            let date = LedgerDate.parse(lesson.startAt) ?? Date.distantPast
+            dated.append((lesson: lesson, date: date))
+        }
+        dated.sort { first, second in
+            if first.date == second.date { return first.lesson.id < second.lesson.id }
+            return first.date < second.date
+        }
+        return dated.map { $0.lesson }
     }
 
     public static func earnedByLesson(in ledger: Ledger) -> [RecordID: Minor] {
         let complete = ledger.lessons.filter { $0.status == .completed }
         var amounts: [RecordID: Minor] = [:]
         for lesson in complete where lesson.packageId == nil { amounts[lesson.id] = lesson.priceMinor }
-        let grouped = Dictionary(grouping: complete.compactMap { lesson -> (String, Lesson)? in
-            lesson.packageId.map { ($0, lesson) }
-        }, by: { $0.0 })
+        var grouped: [RecordID: [Lesson]] = [:]
+        for lesson in complete {
+            if let id = lesson.packageId { grouped[id, default: []].append(lesson) }
+        }
         for package in ledger.packages {
-            let lessons = orderedLessons((grouped[package.id] ?? []).map { $0.1 })
+            let lessons = orderedLessons(grouped[package.id] ?? [])
             for (lesson, amount) in zip(lessons, Money.allocation(package.priceMinor, count: package.lessonCount)) {
                 amounts[lesson.id] = amount
             }
