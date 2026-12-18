@@ -308,13 +308,7 @@ struct StudentDetail: View {
     }
 
     private func summary(_ student: Student) -> String {
-        let ledger = store.ledger
-        var lines = ["Lesson summary for \(student.name)", "Outstanding: \(Money.format(LedgerEngine.outstanding(for: student.id, in: ledger), currency: ledger.settings.currency))"]
-        for package in ledger.packages where package.studentId == student.id {
-            let stats = LedgerEngine.stats(package, in: ledger)
-            lines.append("\(package.lessonCount) lessons • \(stats.used) completed • \(stats.remaining) remaining")
-        }
-        return lines.joined(separator: "\n")
+        LedgerExports.studentSummary(student, ledger: store.ledger)
     }
 }
 

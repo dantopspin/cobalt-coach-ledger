@@ -186,3 +186,19 @@ private func expectFailure(_ action: () throws -> Void) {
     let finalLedger = try await LedgerDisk(directory: dir).open()
     #expect(finalLedger == ledger)
 }
+
+@Test func exportEscapingAndRefunds() throws {
+    var ledger = try withPackage()
+    var student = ledger.students[0]
+    student.name = "  =HYPERLINK(\"test\")"
+    student.notes = "PRIVATE STUDENT NOTE"
+    try LedgerEngine.saveStudent(student, in: &ledger)
+    try LedgerEngine.recordRefund(Refund(id: "refund", paymentId: "pay", amountMinor: 1000, refundedAt: timestamp), in: &ledger)
+    let utc = try #require(TimeZone(secondsFromGMT: 0))
+    let csv = LedgerExports.paymentsCSV(ledger, timeZone: utc)
+    #expect(csv.contains("\"'=HYPERLINK(\"\"test\"\")\""))
+    #expect(csv.contains(",Payment,300,,USD,"))
+    #expect(csv.contains(",Refund,,10,USD,"))
+    #expect(!csv.contains(student.notes))
+    #expect(!LedgerExports.studentSummary(student, ledger: ledger).contains(student.notes))
+}

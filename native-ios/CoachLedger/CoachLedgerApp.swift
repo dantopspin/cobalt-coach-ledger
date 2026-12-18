@@ -89,7 +89,7 @@ enum Brand {
 }
 
 struct LedgerBackup: FileDocument {
-    static var readableContentTypes: [UTType] { [.json] }
+    static var readableContentTypes: [UTType] { [.json, .commaSeparatedText] }
     var data: Data
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws {
@@ -114,10 +114,16 @@ struct CoachLedgerApp: App {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
+    @AppStorage("coachLedger.onboardingCompleted") private var onboardingCompleted = false
     var body: some View {
         @Bindable var store = store
         Group {
-            if store.ready {
+            if store.ready && !onboardingCompleted && store.ledger == Ledger() {
+                OnboardingView { addStudent in
+                    onboardingCompleted = true
+                    if addStudent { store.sheet = .student(nil) }
+                }
+            } else if store.ready {
                 TabView {
                     Tab("Today", systemImage: "sun.max") { NavigationStack { TodayView() } }
                     Tab("Schedule", systemImage: "calendar") { NavigationStack { ScheduleView() } }
@@ -157,6 +163,123 @@ struct RootView: View {
         .alert("Coach Ledger", isPresented: Binding(get: { store.error != nil && store.sheet == nil }, set: { if !$0 && store.sheet == nil { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: { Text(store.error ?? "") }
+    }
+}
+
+
+/// A lightweight first-run flow; a restored or already-populated ledger skips setup.
+struct OnboardingView: View {
+    let finish: (Bool) -> Void
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Image(systemName: "calendar.badge.checkmark")
+                            .font(.system(size: 52, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                        Text("Coach Ledger")
+                            .font(.largeTitle.bold())
+                        Text("Coach more. Keep the books simple.")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 24) {
+                        benefit("Keep every lesson in sight", detail: "Book, complete and reschedule lessons.", symbol: "calendar")
+                        benefit("Know what's left", detail: "Track prepaid packages and remaining lessons.", symbol: "person.crop.circle.badge.checkmark")
+                        benefit("Know what you're owed", detail: "Separate payments, earned income and outstanding balances.", symbol: "chart.bar")
+                    }
+                    Text("Your ledger lives on this iPhone. No account required.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: 500, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 12) {
+                    NavigationLink {
+                        OnboardingSetup(finish: finish)
+                    } label: {
+                        Text("Get started").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    NavigationLink("I have a backup") {
+                        Form { RecoveryControls() }
+                            .navigationTitle("Restore ledger")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                    .font(.subheadline)
+                    .controlSize(.large)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .background(.background)
+            }
+        }
+    }
+
+    private func benefit(_ title: String, detail: String, symbol: String) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: symbol)
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 32)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct OnboardingSetup: View {
+    @Environment(AppStore.self) private var store
+    @State private var name = ""
+    @State private var currency = (Locale.current.currency?.identifier).flatMap { Money.currencies.contains($0) ? $0 : nil } ?? "USD"
+    let finish: (Bool) -> Void
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Name (optional)", text: $name)
+                    .textContentType(.organizationName)
+                    .submitLabel(.done)
+                Picker("Currency", selection: $currency) {
+                    ForEach(Money.currencies, id: \.self) { Text($0).tag($0) }
+                }
+            } header: {
+                Text("Your coaching business")
+            } footer: {
+                Text("Choose the currency you use for lessons. It is locked once monetary records are added.")
+            }
+            Section {
+                Button("Add first student", systemImage: "person.badge.plus") {
+                    save(addStudent: true)
+                }.disabled(store.busy)
+                Button("Explore the app first") {
+                    save(addStudent: false)
+                }.disabled(store.busy)
+            }
+        }
+        .navigationTitle("Make it yours")
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func save(addStudent: Bool) {
+        Task {
+            let success = await store.mutate {
+                try LedgerEngine.changeCurrency(currency, in: &$0)
+                $0.settings.businessName = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+            }
+            if success { finish(addStudent) }
+        }
     }
 }
 
@@ -202,6 +325,8 @@ struct SettingsView: View {
     @State private var name = ""
     @State private var document: LedgerBackup?
     @State private var exporting = false
+    @State private var exportType: UTType = .json
+    @State private var exportName = "coach-ledger-backup"
 
     var body: some View {
         Form {
@@ -225,10 +350,16 @@ struct SettingsView: View {
             }
             Section("Data") {
                 Button("Export full backup") {
-                    do { document = LedgerBackup(data: try store.backupData()); exporting = true }
+                    do { document = LedgerBackup(data: try store.backupData()); exportType = .json; exportName = "coach-ledger-backup"; exporting = true }
                     catch { store.error = error.localizedDescription }
                 }
-                Text("Backups include private notes. Save them securely.").font(.footnote).foregroundStyle(.secondary)
+                Button("Export lessons CSV") {
+                    exportCSV(LedgerExports.lessonsCSV(store.ledger), name: "coach-ledger-lessons")
+                }
+                Button("Export payments CSV") {
+                    exportCSV(LedgerExports.paymentsCSV(store.ledger), name: "coach-ledger-payments")
+                }
+                Text("Exports may contain private information. Save them securely.").font(.footnote).foregroundStyle(.secondary)
             }
             RecoveryControls()
             Section("About") {
@@ -240,9 +371,16 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         .onAppear { name = store.ledger.settings.businessName }
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "coach-ledger-backup") { result in
+        .fileExporter(isPresented: $exporting, document: document, contentType: exportType, defaultFilename: exportName) { result in
             if case .failure(let error) = result { store.error = error.localizedDescription }
         }
+    }
+
+    private func exportCSV(_ value: String, name: String) {
+        document = LedgerBackup(data: Data(value.utf8))
+        exportType = .commaSeparatedText
+        exportName = name
+        exporting = true
     }
 }
 
