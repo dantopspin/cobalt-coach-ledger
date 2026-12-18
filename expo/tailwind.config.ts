@@ -24,11 +24,14 @@ export default {
         destructive: { DEFAULT: semantic("destructive"), foreground: semantic("destructive-foreground") },
         border: semantic("border"),
         input: semantic("input"),
+        success: semantic("success"),
+        warning: semantic("warning"),
       },
       // Spacing steps (Space and rhythm): gap-item, px-margin, mt-group, pt-pause, …; mirrored as `space` in lib/theme.ts.
-      spacing: { inline: "4px", stack: "8px", item: "12px", inset: "16px", margin: "20px", group: "32px", pause: "48px", hero: "96px" },
+      spacing: { inline: "4px", stack: "8px", item: "12px", inset: "16px", margin: "20px", section: "24px", group: "32px", pause: "48px", hero: "96px" },
       borderWidth: { hairline: hairlineWidth() },
       height: { hairline: hairlineWidth() },
+      width: { hairline: hairlineWidth() },
       borderRadius: {
         control: `${radius.control}px`,
         card: `${radius.card}px`,

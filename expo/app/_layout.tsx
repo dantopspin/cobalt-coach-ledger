@@ -5,7 +5,7 @@ import Constants from "expo-constants";
 import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { colorScheme } from "nativewind";
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -13,10 +13,11 @@ import { LovablePreviewErrorReporter } from "../components/lovable-preview-error
 import { isEmbeddedWeb, LovablePreviewSafeArea } from "../components/lovable-preview-safe-area";
 import { LovablePreviewTextSelection } from "../components/lovable-preview-text-selection";
 import { LovableSimulatorGuard } from "../components/lovable-simulator-guard";
-import { platformStackOptions } from "../components/native/stackOptions";
 import { OSBridge } from "../components/os/OSBridge";
 import { ExpandHost } from "../components/ui/ExpandCard";
 import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
+import { loadStore } from "../lib/ledger/store";
+import { useStackOptions } from "../lib/nav";
 import { navigationThemes, useAppColorScheme } from "../lib/theme";
 import { ToastHost } from "../components/ui/Toast";
 
@@ -57,6 +58,12 @@ export const unstable_settings = {
 export default function RootLayout() {
   const scheme = useAppColorScheme();
   const entranceReady = useEntranceReady();
+  const stackOptions = useStackOptions();
+
+  // Read the ledger kept on this phone. Screens draw their layout at once and fill in when it arrives.
+  useEffect(() => {
+    void loadStore();
+  }, []);
 
   useLayoutEffect(() => {
     // Native applies app.json's userInterfaceStyle itself; on web nothing reads it, so seed NativeWind's store.
@@ -86,12 +93,16 @@ export default function RootLayout() {
                 <OSBridge />
                 <StatusBar style="auto" />
                 <ExpandHost>
-                  <Stack
-                    screenOptions={{
-                      headerShown: false,
-                      ...platformStackOptions,
-                    }}
-                  />
+                  <Stack screenOptions={{ ...stackOptions, headerShown: false }}>
+                    <Stack.Screen name="(tabs)" />
+                    <Stack.Screen name="student/[id]" options={{ headerShown: true, title: "" }} />
+                    <Stack.Screen name="settings" options={{ headerShown: true, title: "Settings" }} />
+                    <Stack.Screen name="lesson/[id]" options={{ headerShown: true, presentation: "modal", headerBackVisible: false, title: "Lesson" }} />
+                    <Stack.Screen name="lesson-form" options={{ headerShown: true, presentation: "modal", headerBackVisible: false, title: "New lesson" }} />
+                    <Stack.Screen name="student-form" options={{ headerShown: true, presentation: "modal", headerBackVisible: false, title: "New student" }} />
+                    <Stack.Screen name="package-form" options={{ headerShown: true, presentation: "modal", headerBackVisible: false, title: "New package" }} />
+                    <Stack.Screen name="payment-form" options={{ headerShown: true, presentation: "modal", headerBackVisible: false, title: "Record payment" }} />
+                  </Stack>
                 </ExpandHost>
                 <ToastHost />
               </ThemeProvider>

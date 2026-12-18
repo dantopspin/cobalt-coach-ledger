@@ -4,45 +4,60 @@ import { type ColorValue, DynamicColorIOS, Platform, StyleSheet } from "react-na
 
 export { innerRadius, radius } from "./radius";
 
-// Spacing steps in pt; the same names as the Tailwind spacing tokens.
-export const space = { inline: 4, stack: 8, item: 12, inset: 16, margin: 20, group: 32, pause: 48, hero: 96 } as const;
+// Spacing steps in pt on the 4 pt grid; the same names as the Tailwind spacing tokens.
+export const space = { inline: 4, stack: 8, item: 12, inset: 16, margin: 20, section: 24, group: 32, pause: 48, hero: 96 } as const;
+
+// Text sizes by role, in pt; all scale with the reader's text size setting.
+export const type = { caption: 13, secondary: 15, body: 17, title: 22, figure: 28, display: 34 } as const;
+
+// Sizes of controls, in pt.
+export const size = { hit: 44, input: 50, button: 52, row: 56, icon: 22 } as const;
+
+// Durations of the app's own state changes, in ms; navigation uses the system's transitions.
+export const motion = { minor: 180, content: 280 } as const;
 
 // One device pixel: the width of every separator line (`border-hairline`, `h-hairline` in classes).
 export const hairline = StyleSheet.hairlineWidth;
 
 // Hex mirror of the RGB channels in global.css — change a token in both places.
+// Cobalt, the app's idea: a white page of plain ink figures, with one cobalt blue kept for what is primary, selected or
+// counted down (a package's sessions). Motion verb: settle.
 export const palette = {
   light: {
-    background: "#f2f2f7",
-    foreground: "#000000",
-    card: "#ffffff",
-    cardForeground: "#000000",
-    primary: "#0040dd",
+    background: "#ffffff",
+    foreground: "#15171b",
+    card: "#f6f7f9",
+    cardForeground: "#15171b",
+    primary: "#2855e8",
     primaryForeground: "#ffffff",
-    secondary: "#e5e5ea",
-    secondaryForeground: "#000000",
-    muted: "#e5e5ea",
-    mutedForeground: "#5c5c61",
-    destructive: "#d70015",
+    secondary: "#eef2ff",
+    secondaryForeground: "#1f45c4",
+    muted: "#f1f3f6",
+    mutedForeground: "#68707d",
+    destructive: "#c62828",
     destructiveForeground: "#ffffff",
-    border: "#e7e7e8",
-    input: "#e5e5ea",
+    border: "#e8ebf0",
+    input: "#f1f3f6",
+    success: "#18794e",
+    warning: "#8a5300",
   },
   dark: {
-    background: "#000000",
-    foreground: "#ffffff",
-    card: "#1c1c1e",
-    cardForeground: "#ffffff",
-    primary: "#409cff",
-    primaryForeground: "#000000",
-    secondary: "#2c2c2e",
-    secondaryForeground: "#ffffff",
-    muted: "#2c2c2e",
-    mutedForeground: "#98989d",
-    destructive: "#ff453a",
-    destructiveForeground: "#000000",
-    border: "#38383a",
-    input: "#2c2c2e",
+    background: "#0d0f13",
+    foreground: "#f3f5f8",
+    card: "#16191f",
+    cardForeground: "#f3f5f8",
+    primary: "#7c97ff",
+    primaryForeground: "#0b1026",
+    secondary: "#1a2242",
+    secondaryForeground: "#b4c3ff",
+    muted: "#1d2129",
+    mutedForeground: "#a0a7b4",
+    destructive: "#ff6b60",
+    destructiveForeground: "#1a0504",
+    border: "#272b34",
+    input: "#1d2129",
+    success: "#4fcb8f",
+    warning: "#f0b04a",
   },
 } as const;
 
