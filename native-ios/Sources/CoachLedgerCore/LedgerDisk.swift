@@ -47,8 +47,22 @@ public actor LedgerDisk {
         guard let opened else { throw LedgerError.notReady }
         guard opened == expected else { throw LedgerError.stale }
         let encoded = try LedgerValidator.encode(next)
-        let currentBytes = try readOptional(file)
-        guard currentBytes == originalBytes else { throw LedgerError.stale }
+        let currentBytes: Data?
+        do {
+            currentBytes = try readOptional(file)
+            if currentBytes == nil, try readOptional(backup) != nil {
+                throw LedgerError.stale
+            }
+        } catch {
+            // Never authorize a retry from a snapshot after any failed disk read.
+            self.opened = nil; originalBytes = nil
+            if let error = error as? LedgerError { throw error }
+            throw LedgerError.storageReadFailed(error.localizedDescription)
+        }
+        guard currentBytes == originalBytes else {
+            self.opened = nil; originalBytes = nil
+            throw LedgerError.stale
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let currentBytes { try write(currentBytes, to: backup) }
         try write(encoded, to: file)
@@ -61,14 +75,30 @@ public actor LedgerDisk {
         return data
     }
 
-    /// Explicit replacement only. Validate the candidate first; retain the old bytes (even corrupt ones) before replacing.
+    private func archive(_ data: Data) throws {
+        let saved = directory.appendingPathComponent("recovery-\(UUID().uuidString).json")
+        try write(data, to: saved)
+    }
+
+    /// Explicit replacement only. Validate the candidate first. Preserve the current
+    /// valid ledger as the previous backup; archive corrupt bytes rather than
+    /// replacing a known-good recovery copy with them.
     public func restore(_ data: Data) throws -> Ledger {
         let next = try LedgerValidator.decode(data)
         let encoded = try LedgerValidator.encode(next)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let previous = try readOptional(file) {
-            let saved = directory.appendingPathComponent("recovery-\(UUID().uuidString).json")
-            try write(previous, to: saved)
+            if (try? LedgerValidator.decode(previous)) != nil {
+                // Preserve a differing older backup even if the subsequent primary
+                // write fails. All writes are atomic individually; no multi-file
+                // transaction or crash-proof fsync guarantees are implied.
+                if let older = try readOptional(backup), older != previous {
+                    try archive(older)
+                }
+                try write(previous, to: backup)
+            } else {
+                try archive(previous)
+            }
         }
         try write(encoded, to: file)
         opened = next; originalBytes = encoded

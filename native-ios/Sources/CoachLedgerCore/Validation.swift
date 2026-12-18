@@ -10,7 +10,7 @@ public enum LedgerValidator {
         try check(Money.currencies.contains(ledger.settings.currency), "Unsupported ledger currency.")
         let ids = ledger.students.map(\.id) + ledger.packages.map(\.id) + ledger.lessons.map(\.id) + ledger.payments.map(\.id) + ledger.refunds.map(\.id)
         try check(ids.count <= 100_000, "Ledger exceeds the supported record count.")
-        try check(ids.allSatisfy { !$0.isEmpty && $0.count <= 200 } && Set(ids).count == ids.count, "Duplicate or invalid record IDs.")
+        try check(ids.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 200 } && Set(ids).count == ids.count, "Duplicate or invalid record IDs.")
         let students = Dictionary(uniqueKeysWithValues: ledger.students.map { ($0.id, $0) })
         let packages = Dictionary(uniqueKeysWithValues: ledger.packages.map { ($0.id, $0) })
         let lessons = Dictionary(uniqueKeysWithValues: ledger.lessons.map { ($0.id, $0) })

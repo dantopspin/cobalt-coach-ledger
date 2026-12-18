@@ -58,6 +58,19 @@ final class AppStore {
             if next != previous { successTick += 1 }
             return true
         } catch {
+            // A stale/failed disk read invalidates the in-memory write lease.
+            // Move to the existing recovery screen instead of repeatedly attempting saves.
+            if let failure = error as? LedgerError {
+                switch failure {
+                case .stale, .notReady, .storageReadFailed:
+                    ready = false
+                    sheet = nil
+                    startupError = failure.localizedDescription
+                    errorTick += 1
+                    return false
+                default: break
+                }
+            }
             self.error = error.localizedDescription; errorTick += 1
             return false
         }

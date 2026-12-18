@@ -21,10 +21,14 @@ Use the Expo app's full JSON backup export. The native app's Settings → Restor
 - Native first-run welcome/setup and optional add-first-student flow; existing populated ledgers skip onboarding. Native SwiftUI 4-tab shell, navigation, native list/form actions, system menus, DatePicker, Picker, Stepper, searchable, ContentUnavailableView, ShareLink, and Swift Charts. System-native appearance on OS versions supported; no imitation Liquid Glass.
 - SwiftUI toolbar create actions instead of an artificial fifth tab; global bottom accessory decision deferred. Cobalt theme applied; custom branded visual polish is not finished.
 - Package price/count locked after payment or completion. Completed lesson terms are locked; explicit undo restores a scheduled lesson before correction. Cash payment and refund records retain their dates. Refunded money affects the refund period, not original receipt month.
+- Weekly recurrences follow the selected local calendar (preserving the wall-clock hour across ordinary daylight-saving changes). Exact series retries are no-ops; a different occurrence count or partially edited series is rejected. Intentional schedule overlaps remain allowed with warnings.
+- Aggregate balances reuse a flat payment/refund map; date ordering parses each lesson once. No persistent indexes or extra dependencies.
+- A stale/failed disk read invalidates the write lease. The existing recovery screen lets a user reopen or restore rather than retrying from potentially stale state. A valid replaced primary becomes the previous backup; corrupt primary bytes and displaced older snapshots are retained as local recovery files. Per-file writes are atomic; this is not a multi-file transaction, durable fsync guarantee, or external backup service.
+- V1 imports cannot silently discard unexpected refund history. V2 remains the schema version; no migration is required for existing V2 data.
 - Allocation is deterministic in chronological lesson order. Undo/backdated completion can move a rounding cent between periods; reports intentionally reflect updated lesson history. No formal tax/accounting compliance claim.
 
 ## Remaining before release
 
-Native compile/test in Xcode; UI tests and real-device check; data recovery fault injection beyond tests; onboarding UI and restored-ledger flow QA; polish, accessibility and larger text audits; stable Swift Charts currency display; CSV and student share output QA; reminders if useful; subscriptions/paywall, App Store assets/privacy declarations, performance profiling. Do not ship this branch as a production build.
+UI tests and real-device check; additional device-level storage and failure testing; onboarding UI and restored-ledger flow QA; polish, accessibility and larger text audits; stable Swift Charts currency display; CSV and student share output QA; reminders if useful; subscriptions/paywall, App Store assets/privacy declarations, performance profiling. Do not ship this branch as a production build.
 
 The development host for this migration has no Swift/Xcode, so compilation and tests require the macOS validation workflow or local Xcode. The new tests have not been executed locally.

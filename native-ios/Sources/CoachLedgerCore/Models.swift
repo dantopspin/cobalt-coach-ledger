@@ -7,6 +7,7 @@ public enum LedgerError: LocalizedError, Equatable, Sendable {
     case invalid(String)
     case notReady
     case stale
+    case storageReadFailed(String)
     case unsupportedVersion(Int)
 
     public var errorDescription: String? {
@@ -14,6 +15,7 @@ public enum LedgerError: LocalizedError, Equatable, Sendable {
         case .invalid(let message): message
         case .notReady: "Open or recover your saved ledger before making changes."
         case .stale: "The ledger changed. Reload and try again."
+        case .storageReadFailed(let message): "The ledger could not be read. Reload or recover it before saving. \(message)"
         case .unsupportedVersion(let version): "Backup version \(version) is not supported."
         }
     }
@@ -152,7 +154,14 @@ public struct Ledger: Codable, Equatable, Sendable {
         packages = try container.decode([LessonPackage].self, forKey: .packages)
         lessons = try container.decode([Lesson].self, forKey: .lessons)
         payments = try container.decode([Payment].self, forKey: .payments)
-        refunds = source == 1 ? [] : try container.decode([Refund].self, forKey: .refunds)
+        if source == 1 {
+            // V1 never had refund records. Reject a downgraded snapshot instead of discarding money history.
+            let unexpected = try container.decodeIfPresent([Refund].self, forKey: .refunds) ?? []
+            guard unexpected.isEmpty else { throw LedgerError.invalid("Version 1 cannot contain refund history.") }
+            refunds = []
+        } else {
+            refunds = try container.decode([Refund].self, forKey: .refunds)
+        }
         version = Self.currentVersion
     }
 }

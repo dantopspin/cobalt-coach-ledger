@@ -32,12 +32,13 @@ public enum Money {
     }
 
     public static func input(_ minor: Minor, currency: String, locale: Locale = .current) -> String {
-        let unit = factor(currency)
-        let whole = minor / unit
-        let remainder = minor % unit
-        guard remainder != 0 else { return String(whole) }
+        let unit = UInt64(factor(currency))
+        let whole = minor.magnitude / unit
+        let remainder = minor.magnitude % unit
+        let sign = minor < 0 ? "-" : ""
+        guard remainder != 0 else { return sign + String(whole) }
         let fraction = String(remainder)
-        return String(whole) + (locale.decimalSeparator ?? ".") + String(repeating: "0", count: max(0, exponent(currency) - fraction.count)) + fraction
+        return sign + String(whole) + (locale.decimalSeparator ?? ".") + String(repeating: "0", count: max(0, exponent(currency) - fraction.count)) + fraction
     }
 
     public static func format(_ minor: Minor, currency: String, locale: Locale = .current) -> String {
@@ -52,7 +53,7 @@ public enum Money {
     }
 
     public static func allocation(_ total: Minor, count: Int) -> [Minor] {
-        guard count > 0, count <= 500 else { return [] }
+        guard valid(total), count > 0, count <= 500 else { return [] }
         return (0..<count).map { total / Minor(count) + ($0 < Int(total % Minor(count)) ? 1 : 0) }
     }
 }

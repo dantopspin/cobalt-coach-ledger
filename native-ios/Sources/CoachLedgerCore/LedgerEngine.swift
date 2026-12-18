@@ -31,6 +31,30 @@ public enum LedgerEngine {
         if !condition { throw LedgerError.invalid(message) }
     }
 
+    private static func validID(_ id: RecordID) -> Bool {
+        !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && id.count <= 200
+    }
+
+    private static func requireNewID(_ id: RecordID, in ledger: Ledger) throws {
+        try require(validID(id), "Invalid record ID.")
+        try require(!ledger.students.contains { $0.id == id } &&
+                    !ledger.packages.contains { $0.id == id } &&
+                    !ledger.lessons.contains { $0.id == id } &&
+                    !ledger.payments.contains { $0.id == id } &&
+                    !ledger.refunds.contains { $0.id == id }, "This record ID is already in use.")
+    }
+
+    // Build a flat balance map once for aggregate queries, not once per target.
+    private static func paidByTarget(in ledger: Ledger) -> [PaymentTarget: Minor] {
+        var refunds: [RecordID: Minor] = [:]
+        for refund in ledger.refunds { refunds[refund.paymentId, default: 0] += refund.amountMinor }
+        var result: [PaymentTarget: Minor] = [:]
+        for payment in ledger.payments {
+            result[payment.target, default: 0] += payment.amountMinor - refunds[payment.id, default: 0]
+        }
+        return result
+    }
+
     public static func student(_ id: RecordID, in ledger: Ledger) -> Student? { ledger.students.first { $0.id == id } }
     public static func package(_ id: RecordID, in ledger: Ledger) -> LessonPackage? { ledger.packages.first { $0.id == id } }
     public static func lesson(_ id: RecordID, in ledger: Ledger) -> Lesson? { ledger.lessons.first { $0.id == id } }
@@ -58,31 +82,36 @@ public enum LedgerEngine {
     public static func outstanding(for studentId: RecordID? = nil, in ledger: Ledger) -> Minor {
         let packages = ledger.packages.filter { studentId == nil || $0.studentId == studentId }
         let lessons = ledger.lessons.filter { (studentId == nil || $0.studentId == studentId) && $0.packageId == nil && $0.status == .completed }
-        return packages.reduce(0) { $0 + stats($1, in: ledger).outstanding } +
-            lessons.reduce(0) { sum, lesson in
-                sum + max(0, lesson.priceMinor - paid(PaymentTarget(kind: .lesson, id: lesson.id), in: ledger))
-            }
+        let paid = paidByTarget(in: ledger)
+        return packages.reduce(0) { sum, package in
+            sum + max(0, package.priceMinor - paid[PaymentTarget(kind: .package, id: package.id), default: 0])
+        } + lessons.reduce(0) { sum, lesson in
+            sum + max(0, lesson.priceMinor - paid[PaymentTarget(kind: .lesson, id: lesson.id), default: 0])
+        }
     }
 
     public static func refundDue(for studentId: RecordID? = nil, in ledger: Ledger) -> Minor {
-        ledger.lessons.filter { (studentId == nil || $0.studentId == studentId) && $0.packageId == nil && $0.status == .cancelled }
-            .reduce(0) { $0 + paid(PaymentTarget(kind: .lesson, id: $1.id), in: ledger) }
+        let paid = paidByTarget(in: ledger)
+        return ledger.lessons.filter { (studentId == nil || $0.studentId == studentId) && $0.packageId == nil && $0.status == .cancelled }
+            .reduce(0) { $0 + paid[PaymentTarget(kind: .lesson, id: $1.id), default: 0] }
     }
 
     public static func orderedLessons(_ lessons: [Lesson]) -> [Lesson] {
-        lessons.sorted { a, b in
-            let first = LedgerDate.parse(a.startAt) ?? .distantPast
-            let second = LedgerDate.parse(b.startAt) ?? .distantPast
-            return first == second ? a.id < b.id : first < second
-        }
+        // Parse each date once; sorting must not allocate a formatter on each comparison.
+        lessons.map { (lesson: $0, date: LedgerDate.parse($0.startAt) ?? .distantPast) }
+            .sorted { $0.date == $1.date ? $0.lesson.id < $1.lesson.id : $0.date < $1.date }
+            .map { $0.lesson }
     }
 
     public static func earnedByLesson(in ledger: Ledger) -> [RecordID: Minor] {
         let complete = ledger.lessons.filter { $0.status == .completed }
         var amounts: [RecordID: Minor] = [:]
         for lesson in complete where lesson.packageId == nil { amounts[lesson.id] = lesson.priceMinor }
+        let grouped = Dictionary(grouping: complete.compactMap { lesson -> (String, Lesson)? in
+            lesson.packageId.map { ($0, lesson) }
+        }, by: { $0.0 })
         for package in ledger.packages {
-            let lessons = orderedLessons(complete.filter { $0.packageId == package.id })
+            let lessons = orderedLessons((grouped[package.id] ?? []).map { $0.1 })
             for (lesson, amount) in zip(lessons, Money.allocation(package.priceMinor, count: package.lessonCount)) {
                 amounts[lesson.id] = amount
             }
@@ -108,13 +137,15 @@ public enum LedgerEngine {
     }
 
     public static func payable(for studentId: RecordID, in ledger: Ledger) -> [Payable] {
+        let balances = paidByTarget(in: ledger)
         let packages = ledger.packages.filter { $0.studentId == studentId }.compactMap { package -> Payable? in
-            let due = stats(package, in: ledger).outstanding
-            return due > 0 ? Payable(target: PaymentTarget(kind: .package, id: package.id), due: due, title: "\(package.lessonCount)-lesson package") : nil
+            let target = PaymentTarget(kind: .package, id: package.id)
+            let due = package.priceMinor - balances[target, default: 0]
+            return due > 0 ? Payable(target: target, due: due, title: "\(package.lessonCount)-lesson package") : nil
         }
         let lessons = orderedLessons(ledger.lessons.filter { $0.studentId == studentId && $0.packageId == nil && $0.status != .cancelled }).compactMap { lesson -> Payable? in
             let target = PaymentTarget(kind: .lesson, id: lesson.id)
-            let due = lesson.priceMinor - paid(target, in: ledger)
+            let due = lesson.priceMinor - balances[target, default: 0]
             let date = LedgerDate.parse(lesson.startAt)?.formatted(date: .abbreviated, time: .shortened) ?? lesson.startAt
             return due > 0 ? Payable(target: target, due: due, title: "Lesson • \(date)") : nil
         }
@@ -122,6 +153,7 @@ public enum LedgerEngine {
     }
 
     public static func overlaps(start: Date, minutes: Int, excluding id: RecordID? = nil, in ledger: Ledger) -> [Lesson] {
+        guard (5...720).contains(minutes) else { return [] }
         let end = start.addingTimeInterval(TimeInterval(minutes * 60))
         return ledger.lessons.filter {
             guard $0.id != id, $0.status != .cancelled, let other = LedgerDate.parse($0.startAt) else { return false }
@@ -134,10 +166,14 @@ public enum LedgerEngine {
         student.name = student.name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         try require(!student.name.isEmpty && student.name.count <= 80, "Enter a student name up to 80 characters.")
         try require(Money.valid(student.defaultRateMinor), "Enter a valid lesson rate.")
+        try require(LedgerDate.parse(student.createdAt) != nil && (student.archivedAt.map { LedgerDate.parse($0) != nil } ?? true), "Invalid student dates.")
         if let index = ledger.students.firstIndex(where: { $0.id == student.id }) {
             student.createdAt = ledger.students[index].createdAt
             ledger.students[index] = student
-        } else { ledger.students.append(student) }
+        } else {
+            try requireNewID(student.id, in: ledger)
+            ledger.students.append(student)
+        }
     }
 
     public static func archiveStudent(_ id: RecordID, archived: Bool, in ledger: inout Ledger) throws {
@@ -148,6 +184,7 @@ public enum LedgerEngine {
     public static func savePackage(_ value: LessonPackage, in ledger: inout Ledger) throws {
         try require(student(value.studentId, in: ledger) != nil, "Student not found.")
         try require((1...500).contains(value.lessonCount) && Money.valid(value.priceMinor), "Enter a valid package count and price.")
+        try require(LedgerDate.parse(value.purchasedAt) != nil && LedgerDate.parse(value.createdAt) != nil, "Invalid package dates.")
         if let index = ledger.packages.firstIndex(where: { $0.id == value.id }) {
             let old = ledger.packages[index]
             try require(old.studentId == value.studentId, "A package cannot move to another student.")
@@ -160,7 +197,10 @@ public enum LedgerEngine {
             try require(value.lessonCount >= stats(old, in: ledger).used + stats(old, in: ledger).booked, "Lessons already use or reserve these sessions.")
             var edited = value; edited.createdAt = old.createdAt
             ledger.packages[index] = edited
-        } else { ledger.packages.append(value) }
+        } else {
+            try requireNewID(value.id, in: ledger)
+            ledger.packages.append(value)
+        }
     }
 
     public static func deletePackage(_ id: RecordID, in ledger: inout Ledger) throws {
@@ -169,19 +209,13 @@ public enum LedgerEngine {
     }
 
     public static func book(_ lesson: Lesson, occurrences: Int = 1, calendar: Calendar = .current, in ledger: inout Ledger) throws {
-        guard let owner = student(lesson.studentId, in: ledger), owner.archivedAt == nil else { throw LedgerError.invalid("Choose an active student.") }
-        try require(lesson.status == .scheduled && Money.valid(lesson.priceMinor) && (5...720).contains(lesson.durationMin), "Enter valid lesson details.")
+        try require(lesson.status == .scheduled && lesson.completedAt == nil && lesson.cancelledAt == nil &&
+                    Money.valid(lesson.priceMinor) && (5...720).contains(lesson.durationMin), "Enter valid lesson details.")
         try require((1...52).contains(occurrences), "Choose between 1 and 52 lessons.")
-        guard let date = LedgerDate.parse(lesson.startAt) else { throw LedgerError.invalid("Invalid lesson date.") }
-        if let existing = ledger.lessons.first(where: { $0.id == lesson.id }) {
-            // Replaying a submission is idempotent; a changed record must use editLesson explicitly.
-            try require(existing.studentId == lesson.studentId && existing.startAt == lesson.startAt && existing.packageId == lesson.packageId && existing.durationMin == lesson.durationMin && existing.priceMinor == lesson.priceMinor && existing.location == lesson.location, "This lesson ID is already in use.")
-            return
+        guard let date = LedgerDate.parse(lesson.startAt), LedgerDate.parse(lesson.createdAt) != nil else {
+            throw LedgerError.invalid("Invalid lesson date.")
         }
-        if let packageId = lesson.packageId {
-            guard let package = package(packageId, in: ledger), package.studentId == owner.id else { throw LedgerError.invalid("Invalid package.") }
-            try require(stats(package, in: ledger).unbooked >= occurrences, "Not enough unbooked package sessions.")
-        }
+        // Derive the complete series before checking capacity or changing any records.
         var new: [Lesson] = []
         for step in 0..<occurrences {
             guard let start = calendar.date(byAdding: .day, value: step * 7, to: date) else { throw LedgerError.invalid("Invalid recurrence.") }
@@ -189,9 +223,34 @@ public enum LedgerEngine {
             record.id = step == 0 ? lesson.id : "\(lesson.id)-\(step)"
             record.startAt = LedgerDate.string(start)
             record.seriesId = occurrences > 1 ? "\(lesson.id)-series" : nil
-            try require(!ledger.lessons.contains { $0.id == record.id }, "A repeated lesson ID already exists.")
+            try require(validID(record.id), "Invalid repeated lesson ID.")
             new.append(record)
         }
+
+        if let existing = ledger.lessons.first(where: { $0.id == lesson.id }) {
+            // An exact retry may occur after a lesson's status changes, but never silently
+            // reinterpret an edited date, different occurrence count or partial series.
+            let members = existing.seriesId.map { series in ledger.lessons.filter { $0.seriesId == series } } ?? [existing]
+            let matches = members.count == new.count && new.allSatisfy { candidate in
+                members.contains { old in
+                    old.id == candidate.id && old.seriesId == candidate.seriesId &&
+                    old.studentId == candidate.studentId && LedgerDate.parse(old.startAt) == LedgerDate.parse(candidate.startAt) &&
+                    old.packageId == candidate.packageId && old.durationMin == candidate.durationMin &&
+                    old.priceMinor == candidate.priceMinor && old.location == candidate.location
+                }
+            }
+            try require(matches, "This booking ID belongs to a different lesson or series. Edit the existing lesson instead.")
+            return
+        }
+        guard let owner = student(lesson.studentId, in: ledger), owner.archivedAt == nil else { throw LedgerError.invalid("Choose an active student.") }
+        if let packageId = lesson.packageId {
+            guard let package = package(packageId, in: ledger), package.studentId == owner.id else { throw LedgerError.invalid("Invalid package.") }
+            try require(stats(package, in: ledger).unbooked >= occurrences, "Not enough unbooked package sessions.")
+        }
+        if let series = new.first?.seriesId {
+            try require(!ledger.lessons.contains { $0.seriesId == series }, "This series ID already exists.")
+        }
+        for record in new { try requireNewID(record.id, in: ledger) }
         ledger.lessons.append(contentsOf: new)
     }
 
@@ -252,7 +311,8 @@ public enum LedgerEngine {
             try require(old == value, "Payment ID already exists.")
             return
         }
-        try require(Money.valid(value.amountMinor) && value.amountMinor > 0 && LedgerDate.parse(value.paidAt) != nil, "Enter a valid positive payment.")
+        try requireNewID(value.id, in: ledger)
+        try require(Money.valid(value.amountMinor) && value.amountMinor > 0 && LedgerDate.parse(value.paidAt) != nil && LedgerDate.parse(value.createdAt) != nil, "Enter a valid positive payment.")
         guard let item = payable(for: value.studentId, in: ledger).first(where: { $0.target == value.target }) else { throw LedgerError.invalid("Nothing is payable on this record.") }
         try require(value.amountMinor <= item.due, "Payment exceeds the remaining amount.")
         ledger.payments.append(value)
@@ -263,6 +323,7 @@ public enum LedgerEngine {
             try require(old == refund, "Refund ID already exists.")
             return
         }
+        try requireNewID(refund.id, in: ledger)
         guard let payment = payment(refund.paymentId, in: ledger),
               let date = LedgerDate.parse(refund.refundedAt), let paidDate = LedgerDate.parse(payment.paidAt) else { throw LedgerError.invalid("Payment or refund date not found.") }
         try require(Money.valid(refund.amountMinor) && refund.amountMinor > 0 && refund.amountMinor <= netPayment(payment, in: ledger) && date >= paidDate, "Invalid refund amount or date.")
