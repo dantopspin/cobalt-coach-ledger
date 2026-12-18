@@ -1,0 +1,32 @@
+name: Native iOS validation
+
+on:
+  push:
+    branches: [rewrite/native-swiftui]
+    paths: [native-ios/**, .github/workflows/native-ios.yml]
+  pull_request:
+    paths: [native-ios/**, .github/workflows/native-ios.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Financial core tests
+        run: swift test --package-path native-ios
+      - name: Build native iOS simulator application
+        run: |
+          xcodebuild -project native-ios/CoachLedger.xcodeproj -scheme CoachLedger -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
